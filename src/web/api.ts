@@ -232,8 +232,21 @@ export interface CheckSubmitResult {
 /** One query, for Settings → Flagged: a lesson mark queried, or "Something looks wrong?". */
 export type FlaggedItem = { id: number; at: string; where: string; what: string; explanation: string; status: string } & (
   | { source: 'mark'; answer: string; expected: string; learnerRight: boolean; keyWrong: boolean; better: string | null }
-  | { source: 'page'; contentWrong: boolean; canApply: boolean }
+  | { source: 'page'; contentWrong: boolean; canApply: boolean; app?: { issue: string; status: 'open' | 'fixed'; fixed: string | null } }
 );
+
+/** An app problem flagged with ⚑, as reported for fixing the code. */
+export interface AppIssue {
+  id: number;
+  at: string;
+  lang: string;
+  screen: string;
+  note: string;
+  issue: string;
+  screen_text: string;
+  status: string;
+  fixed: string | null;
+}
 
 export interface UpdateStatus {
   current: string;
@@ -246,6 +259,8 @@ export interface PageQueryResult {
   id: number;
   contentWrong: boolean;
   explanation: string;
+  /** A problem with how the app works: kept as a report to fix the code from. */
+  appProblem?: boolean;
   fix: (LessonFix & { word?: { id: number; gloss: string }; sentence?: { id: number; zh: string; en: string; target: string } }) | null;
 }
 
@@ -363,6 +378,8 @@ export const api = {
   updates: () => request<UpdateStatus>('/api/updates'),
   queryPage: (q: { lang: string; screen: string; lessonId?: number; wordId?: number; sentenceId?: number; text: string; note: string }) => request<PageQueryResult>('/api/query-page', post(q)),
   flagged: (lang: string) => request<{ items: FlaggedItem[] }>(`/api/query-page/list?lang=${lang}`),
+  appFixed: (id: number, note?: string) => request<{ ok: true }>(`/api/query-page/${id}/app-fixed`, post(note ? { note } : {})),
+  appIssues: () => request<{ items: AppIssue[] }>('/api/query-page/app-issues'),
   applyPageFix: (id: number) => request<{ ok: true }>(`/api/query-page/${id}/apply`, post()),
   submitCheck: (id: number, results: { kind: string; right: boolean; answer: string }[]) => request<CheckSubmitResult>(`/api/lessons/${id}/check`, post({ results })),
   generateLesson: (lang: string, title?: string) => request<{ id: number; title: string }>('/api/lessons/generate', post({ lang, ...(title ? { title } : {}) })),

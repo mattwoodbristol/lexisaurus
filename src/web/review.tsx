@@ -89,6 +89,11 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
   /** Cards already reviewed today when the review opened, so a reload carries the count on. */
   const before = useRef(0);
   const [setDone, setSetDone] = useState(false);
+  /** Cards reviewed today, counting those before a reload. */
+  const reviewedText = (() => {
+    const n = before.current + count;
+    return n ? `You reviewed ${n} card${n === 1 ? '' : 's'} today.` : null;
+  })();
   const left = () => (target.current === null ? undefined : target.current - answered.current.length);
 
   async function fetchMore() {
@@ -126,10 +131,19 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
     setFinished(false);
     setSetDone(false);
     // Grammar of the day: the points still to practise today.
+    // A reload keeps the number in the address, so what was already practised today comes off it.
     if (grammarOnly) {
       target.current = grammar!;
       before.current = 0;
-      void fetchMore();
+      api
+        .session(lang)
+        .then((s) => {
+          if (!s.grammar) return;
+          before.current = s.grammar.doneToday;
+          target.current = Math.max(0, Math.min(grammar!, s.grammar.perDay - s.grammar.doneToday));
+        })
+        .catch(() => {})
+        .finally(fetchMore);
       return;
     }
     // Today's set: as many cards as the home screen says are left.
@@ -414,7 +428,7 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
         <button class="secondary icon" onClick={onBack} aria-label="Back to home">
           ‹
         </button>
-        <strong class="grow">{grammarOnly ? `Grammar of the day · ${Math.min(count, target.current ?? count)} of ${target.current ?? grammar}` : <>Review · {target.current ? `${before.current + Math.min(count, target.current)} of ${before.current + target.current}` : `${count} done`}</>}</strong>
+        <strong class="grow">{grammarOnly ? `Grammar of the day · ${before.current + Math.min(count, target.current ?? count)} of ${before.current + (target.current ?? grammar!)}` : <>Review · {target.current ? `${before.current + Math.min(count, target.current)} of ${before.current + target.current}` : `${count} done`}</>}</strong>
         {canSpeak && (
           <button class={`secondary icon autoplay ${autoplay ? 'on' : ''}`} onClick={toggleAutoplay} aria-label={autoplay ? 'Auto-play audio is on. Tap to turn off.' : 'Auto-play audio is off. Tap to turn on.'} title="Auto-play audio">
             {autoplay ? '🔊' : '🔇'}
@@ -465,7 +479,7 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
         <div class="card">
           <Lexi stage={stage} mood="happy" size={96} />
           <br />
-          <strong>{count ? "Grammar of the day is done." : 'Nothing to practise right now.'}</strong>
+          <strong>{count || before.current ? 'Grammar of the day is done.' : 'Nothing to practise right now.'}</strong>
           <p class="muted">Your word reviews are separate: Review on the home screen.</p>
           <button onClick={onBack}>Home</button>
         </div>
@@ -475,7 +489,7 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
           <Lexi stage={stage} mood="happy" size={96} />
           <br />
           <strong>Today's reviews are done.</strong>
-          <p class="muted">{count ? `You reviewed ${count} card${count === 1 ? '' : 's'}.` : 'Nothing left in today\'s set.'}</p>
+          <p class="muted">{reviewedText ?? 'Nothing left in today\'s set.'}</p>
           <div class="row">
             <button onClick={onBack}>Home</button>
             <button class="secondary" onClick={keepGoing}>
@@ -489,7 +503,7 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
           <Lexi stage={stage} mood="happy" size={96} />
           <br />
           <strong>Nothing more due right now.</strong>
-          <p class="muted">{count ? `You reviewed ${count} card${count === 1 ? '' : 's'}.` : 'Come back later.'}</p>
+          <p class="muted">{reviewedText ?? 'Come back later.'}</p>
           <button onClick={onBack}>Home</button>
         </div>
       )}

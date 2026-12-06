@@ -150,6 +150,34 @@ async function easyBand(db: D1Database, lang: string): Promise<number> {
   return Math.max(1, Math.round(band ?? 1) - 1);
 }
 
+/** Mistakes the learner flagged with ⚑ that Claude agreed were wrong, sent to the writers to avoid. */
+const PAST_MISTAKES = 12;
+
+/**
+ * The latest content mistakes in this language that the learner caught and Claude confirmed
+ * ("Something looks wrong?"), as a note for whoever writes or checks sentences: a fix corrects the
+ * one sentence, this keeps the same kind of mistake out of new ones. '' when there are none.
+ */
+const withNote = (note: string) => (note ? `\n\n${note}` : '');
+
+export async function pastMistakes(db: D1Database, lang: string): Promise<string> {
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT note, explanation FROM page_queries WHERE lang = ?1 AND content_wrong = 1 AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-90 days')
+         ORDER BY id DESC LIMIT ?2`,
+      )
+      .bind(lang, PAST_MISTAKES)
+      .all<{ note: string; explanation: string }>();
+    if (!results.length) return '';
+    return `Mistakes the learner has caught in earlier sentences and lessons (checked and confirmed): do not make the same kind of mistake again.\n${results
+      .map((r) => `- Flagged: ${r.note.slice(0, 200)} → ${r.explanation.slice(0, 400)}`)
+      .join('\n')}`;
+  } catch {
+    return ''; // no flags table yet
+  }
+}
+
 /**
  * What a sentence writer may use besides the targets. A short list (a language just started) is
  * not all the learner knows, so sentences are not held to it: the simplest everyday words are
@@ -224,6 +252,7 @@ async function proofreadSentences(env: Env, lang: string, items: SentenceItem[],
   const content = [
     `Items:\n${JSON.stringify({ items })}`,
     await vocabulary(env.DB, lang, known, story?.soon, soonPerStory(story?.targets.length ?? 0)),
+    await pastMistakes(env.DB, lang),
     story?.names.length ? `The characters' names (not new words): ${story.names.join(', ')}` : '',
     problems?.size ? `Problems found (words the learner does not know):\n${[...problems].map(([it, w]) => `${it.word}: ${w.join(', ')}`).join('\n')}` : '',
   ]
@@ -327,7 +356,7 @@ async function ensureWordSentences(env: Env, lang: string, words: { id: number; 
             words.some((w) => w.had?.length)
               ? 'A word may list sentences "already written" for it: its new sentence must be clearly different from all of them (another situation, other words, not one word changed).\n\n'
               : ''
-          }${await vocabulary(env.DB, lang, known)}`,
+          }${await vocabulary(env.DB, lang, known)}${withNote(await pastMistakes(env.DB, lang))}`,
         },
       ],
       maxTokens: 2000,
@@ -355,7 +384,7 @@ async function ensureSpeakSentences(env: Env, lang: string, words: { id: number;
     const call = {
       role: 'exercises' as const,
       system: [speakPrompt(language.name, latin)],
-      messages: [{ role: 'user' as const, content: `Target words:\n${words.map((w) => w.lemma).join('\n')}\n\n${await vocabulary(env.DB, lang, known)}` }],
+      messages: [{ role: 'user' as const, content: `Target words:\n${words.map((w) => w.lemma).join('\n')}\n\n${await vocabulary(env.DB, lang, known)}${withNote(await pastMistakes(env.DB, lang))}` }],
       maxTokens: 2000,
     };
     const items: SentenceItem[] = latin
@@ -484,7 +513,7 @@ async function writeStory(env: Env, lang: string, words: { id: number; lemma: st
       messages: [
         {
           role: 'user' as const,
-          content: `Target words:\n${lemmas.join('\n')}\n\n${await vocabulary(env.DB, lang, known, soon, soonPerStory(lemmas.length))}`,
+          content: `Target words:\n${lemmas.join('\n')}\n\n${await vocabulary(env.DB, lang, known, soon, soonPerStory(lemmas.length))}${withNote(await pastMistakes(env.DB, lang))}`,
         },
       ],
       maxTokens: 5000,

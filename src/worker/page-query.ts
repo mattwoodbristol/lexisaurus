@@ -46,6 +46,9 @@ const Verdict = z.object({
   // On a review card: the word's meaning, or its example sentence (and the answer it tests).
   wordGloss: z.string().nullable(),
   sentence: z.object({ zh: z.string(), en: z.string(), target: z.string() }).nullable(),
+  // A problem with how the app works (not its language content): a report for whoever fixes the code.
+  appProblem: z.boolean(),
+  appIssue: z.string().nullable(),
 });
 
 /** What a query may correct: lesson sections, a word's meaning, an example sentence. */
@@ -67,10 +70,19 @@ const TABLE = `CREATE TABLE IF NOT EXISTS page_queries (
   lesson_id INTEGER REFERENCES lessons(id) ON DELETE SET NULL, note TEXT NOT NULL, page_text TEXT NOT NULL,
   content_wrong INTEGER NOT NULL, explanation TEXT NOT NULL, fix_json TEXT, status TEXT NOT NULL DEFAULT 'open',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`;
+/**
+ * Columns added since (2026-12-06): a flag about how the app works rather than its content keeps a
+ * report for fixing the code (app_issue), open until fixed (app_status, with what was done in
+ * app_fixed). Added here, not by a migration, so the table made just above gets them too.
+ */
+const APP_COLUMNS = ['app_issue TEXT', "app_status TEXT NOT NULL DEFAULT ''", 'app_fixed TEXT'];
 let tableReady = false;
 async function ensureTable(db: D1Database) {
   if (tableReady) return;
   await db.prepare(TABLE).run();
+  const { results } = await db.prepare('PRAGMA table_info(page_queries)').all<{ name: string }>();
+  const have = new Set(results.map((r) => r.name));
+  for (const col of APP_COLUMNS) if (!have.has(col.split(' ')[0]!)) await db.prepare(`ALTER TABLE page_queries ADD COLUMN ${col}`).run();
   tableReady = true;
 }
 
@@ -147,12 +159,14 @@ pageQueryRoutes.post('/', async (c) => {
     verdict.contentWrong && (lessonFix || gloss || newSentence)
       ? { ...(lessonFix ?? { explanation: null, examples: null, drills: null, keyPoints: null }), ...(gloss ? { word: { id: word!.id, gloss } } : {}), ...(newSentence ? { sentence: newSentence } : {}) }
       : null;
+  const appIssue = verdict.appProblem ? (verdict.appIssue?.trim() || note).slice(0, 2000) : null;
   const row = await c.env.DB.prepare(
-    `INSERT INTO page_queries(lang, screen, lesson_id, note, page_text, content_wrong, explanation, fix_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id`,
+    `INSERT INTO page_queries(lang, screen, lesson_id, note, page_text, content_wrong, explanation, fix_json, app_issue, app_status)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) RETURNING id`,
   )
-    .bind(lang, str(b.screen, 40) || 'unknown', lesson?.id ?? null, note, text, verdict.contentWrong ? 1 : 0, verdict.explanation.trim(), fix ? JSON.stringify(fix) : null)
+    .bind(lang, str(b.screen, 40) || 'unknown', lesson?.id ?? null, note, text, verdict.contentWrong ? 1 : 0, verdict.explanation.trim(), fix ? JSON.stringify(fix) : null, appIssue, appIssue ? 'open' : '')
     .first<{ id: number }>();
-  return c.json({ id: row!.id, contentWrong: verdict.contentWrong, explanation: verdict.explanation.trim(), fix });
+  return c.json({ id: row!.id, contentWrong: verdict.contentWrong, explanation: verdict.explanation.trim(), fix, appProblem: !!appIssue });
 });
 
 /** Put a query's corrections in place: lesson sections, a word's meaning, an example sentence. */
@@ -196,12 +210,25 @@ pageQueryRoutes.get('/list', async (c) => {
        FROM answer_queries q JOIN lessons l ON l.id = q.lesson_id WHERE l.lang = ?1 ORDER BY q.id DESC LIMIT 40`,
     ).bind(lang),
     c.env.DB.prepare(
-      `SELECT q.id, q.created_at AS at, q.screen, l.title AS lesson, q.note, q.content_wrong, q.explanation, q.fix_json IS NOT NULL AS has_fix, q.status
+      `SELECT q.id, q.created_at AS at, q.screen, l.title AS lesson, q.note, q.content_wrong, q.explanation, q.fix_json IS NOT NULL AS has_fix, q.status, q.app_issue, q.app_status, q.app_fixed
        FROM page_queries q LEFT JOIN lessons l ON l.id = q.lesson_id WHERE q.lang = ?1 ORDER BY q.id DESC LIMIT 40`,
     ).bind(lang),
   ]);
   type Mark = { id: number; at: string; lesson: string; kind: string; task: string; expected: string; answer: string; learner_right: number; key_wrong: number; better_key: string | null; explanation: string; status: string };
-  type Page = { id: number; at: string; screen: string; lesson: string | null; note: string; content_wrong: number; explanation: string; has_fix: number; status: string };
+  type Page = {
+    id: number;
+    at: string;
+    screen: string;
+    lesson: string | null;
+    note: string;
+    content_wrong: number;
+    explanation: string;
+    has_fix: number;
+    status: string;
+    app_issue: string | null;
+    app_status: string;
+    app_fixed: string | null;
+  };
   const items = [
     ...(marks!.results as Mark[]).map((m) => ({
       source: 'mark' as const,
@@ -227,7 +254,31 @@ pageQueryRoutes.get('/list', async (c) => {
       canApply: !!p.has_fix && p.status === 'open',
       explanation: p.explanation,
       status: p.status,
+      ...(p.app_issue ? { app: { issue: p.app_issue, status: p.app_status === 'fixed' ? ('fixed' as const) : ('open' as const), fixed: p.app_fixed } } : {}),
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return c.json({ items: items.slice(0, 40) });
+});
+
+/**
+ * App problems flagged with ⚑ (any language), oldest first: by default those still open, as a
+ * report to fix the code from ("Copy for Claude" in Settings → Flagged).
+ */
+pageQueryRoutes.get('/app-issues', async (c) => {
+  await ensureTable(c.env.DB);
+  const all = c.req.query('all') === '1';
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, created_at AS at, lang, screen, note, app_issue AS issue, page_text AS screen_text, app_status AS status, app_fixed AS fixed
+     FROM page_queries WHERE app_issue IS NOT NULL ${all ? '' : "AND app_status = 'open'"} ORDER BY id LIMIT 100`,
+  ).all();
+  return c.json({ items: results });
+});
+
+/** An app problem fixed in the code: closed, with what was done (shown in Settings → Flagged). */
+pageQueryRoutes.post('/:id{[0-9]+}/app-fixed', async (c) => {
+  await ensureTable(c.env.DB);
+  const b = (await c.req.json().catch(() => ({}))) as { note?: string };
+  const note = typeof b.note === 'string' ? b.note.trim().slice(0, 500) : '';
+  await c.env.DB.prepare("UPDATE page_queries SET app_status = 'fixed', app_fixed = ?2 WHERE id = ?1 AND app_issue IS NOT NULL").bind(Number(c.req.param('id')), note || null).run();
+  return c.json({ ok: true });
 });

@@ -1,6 +1,7 @@
 // "Query this page": a small flag on every screen. The learner says what looks wrong; Claude checks
 // what is on screen and, on a lesson, may offer corrected examples or drills to apply.
 import { useEffect, useState } from 'preact/hooks';
+import { hasFix } from '../core/lessons/fix';
 import { api, errorText, type FlaggedItem, type PageQueryResult } from './api';
 import { useStudyLang } from './lang';
 import { Explained } from './explained';
@@ -65,20 +66,24 @@ export function PageQuery({ screen, lessonId: routeLesson }: { screen: string; l
     setBusy(true);
     setErr('');
     try {
-      setRes(await api.queryPage({ lang, screen, ...ctx, text, note: note.trim() }));
+      const r = await api.queryPage({ lang, screen, ...ctx, text, note: note.trim() });
+      setRes(r);
+      // A corrected word meaning or example sentence is put in place straight away (it is small, and
+      // the card may not come round again soon); a lesson rewrite waits to be looked over.
+      if (r.fix && (r.fix.word || r.fix.sentence) && !hasFix(r.fix)) await apply(r);
     } catch (e) {
       setErr(errorText(e));
     } finally {
       setBusy(false);
     }
   }
-  async function apply() {
-    if (!res) return;
+  async function apply(r: PageQueryResult | null = res) {
+    if (!r) return;
     setBusy(true);
     setErr('');
     try {
-      await api.applyPageFix(res.id);
-      const here = !!res.fix && !window.dispatchEvent(new CustomEvent(FIXED_EVENT, { detail: res.fix, cancelable: true }));
+      await api.applyPageFix(r.id);
+      const here = !!r.fix && !window.dispatchEvent(new CustomEvent(FIXED_EVENT, { detail: r.fix, cancelable: true }));
       setApplied(here ? 'here' : 'reload');
     } catch (e) {
       setErr(errorText(e));
@@ -124,7 +129,9 @@ export function PageQuery({ screen, lessonId: routeLesson }: { screen: string; l
         </>
       ) : (
         <>
-          <div class={res.contentWrong ? 'wrong' : ''}>{res.contentWrong ? 'You’re right: this needs fixing.' : 'This looks right.'}</div>
+          <div class={res.contentWrong || res.appProblem ? 'wrong' : ''}>
+            {res.appProblem ? 'A problem with the app: noted to be fixed (Settings → Flagged).' : res.contentWrong ? 'You’re right: this needs fixing.' : 'This looks right.'}
+          </div>
           <div class="small">
             <Explained text={res.explanation} lang={lang} />
           </div>
@@ -155,10 +162,17 @@ export function PageQuery({ screen, lessonId: routeLesson }: { screen: string; l
               )}
             </div>
           )}
-          {applied && <div class="right small">{applied === 'here' ? 'Fixed.' : 'Fixed. Reopen the page to see the change.'}</div>}
+          {applied && (
+            <div class="right small">
+              {f?.word || f?.sentence ? 'Fixed for good: ' : 'Fixed. '}
+              {f?.word && f.sentence ? 'the word’s meaning and this sentence' : f?.word ? 'the word’s meaning' : f?.sentence ? 'this sentence' : ''}
+              {f?.word || f?.sentence ? ' are corrected wherever they come up. ' : ''}
+              {applied === 'reload' ? 'Reopen the page to see the change.' : ''}
+            </div>
+          )}
           <div class="row">
             {f && !applied && (
-              <button disabled={busy} onClick={apply}>
+              <button disabled={busy} onClick={() => apply()}>
                 {busy ? 'Saving…' : f?.word || f?.sentence ? 'Fix it' : 'Fix the lesson'}
               </button>
             )}
@@ -203,11 +217,41 @@ export function Flagged() {
       setBusy(null);
     }
   }
+  async function markFixed(id: number) {
+    setBusy(id);
+    setErr('');
+    try {
+      await api.appFixed(id);
+      await load();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  const [copied, setCopied] = useState<string | null>(null);
+  /** The open app problems as a report to paste into a chat with Claude, which fixes the code. */
+  async function copyAppIssues() {
+    setErr('');
+    try {
+      const { items: open } = await api.appIssues();
+      if (!open.length) return setCopied('No app problems waiting.');
+      const text = [
+        `App problems flagged in Lexisaurus (${open.length}), oldest first. Please fix them in the code and say which are fixed, so I can mark them fixed in Settings → Flagged.`,
+        ...open.map((q) => `#${q.id} · ${q.at.slice(0, 10)} · ${q.lang} · ${q.screen}\nLearner's note: ${q.note}\nReport: ${q.issue}\nOn screen: ${q.screen_text.slice(0, 1500)}`),
+      ].join('\n\n');
+      await navigator.clipboard.writeText(text);
+      setCopied(`Copied ${open.length} app problem${open.length === 1 ? '' : 's'}: paste them into a chat with Claude.`);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  }
   const outcome = (it: FlaggedItem): { text: string; cls: string } => {
     if (it.source === 'mark') {
       if (it.keyWrong) return it.status === 'fixed' ? { text: `Answer key corrected: ${it.better ?? ''}`, cls: 'right' } : { text: `Answer key looks wrong${it.better ? ` (better: ${it.better})` : ''}, not found in the lesson to correct`, cls: 'wrong' };
       return it.learnerRight ? { text: 'Your answer was right: marked correct', cls: 'right' } : { text: 'The mark stood', cls: 'muted' };
     }
+    if (it.app) return it.app.status === 'fixed' ? { text: `App problem: fixed${it.app.fixed ? ` (${it.app.fixed})` : ''}`, cls: 'right' } : { text: 'App problem: waiting to be fixed', cls: 'wrong' };
     if (!it.contentWrong) return { text: 'Checked: looked right', cls: 'muted' };
     if (it.status === 'applied') return { text: 'Fixed in the lesson', cls: 'right' };
     return it.canApply ? { text: 'Needs fixing: a fix is ready', cls: 'wrong' } : { text: 'Needs fixing (no fix to apply here)', cls: 'wrong' };
@@ -216,6 +260,14 @@ export function Flagged() {
     <div class="card">
       <strong>Flagged</strong>
       <p class="muted small">Answers you queried and things you flagged with ⚑, and what became of them.</p>
+      {items?.some((it) => it.source === 'page' && it.app?.status === 'open') && (
+        <div>
+          <button class="secondary" onClick={copyAppIssues}>
+            Copy app problems for Claude
+          </button>
+          {copied && <p class="muted small">{copied}</p>}
+        </div>
+      )}
       {err && <p class="error small">{err}</p>}
       {items === null ? (
         <p class="muted small">Loading…</p>
@@ -236,6 +288,11 @@ export function Flagged() {
                   <summary class="muted">Claude’s answer</summary>
                   {it.explanation}
                 </details>
+                {it.source === 'page' && it.app?.status === 'open' && (
+                  <button class="secondary" disabled={busy === it.id} onClick={() => markFixed(it.id)}>
+                    Mark fixed
+                  </button>
+                )}
                 {it.source === 'page' && it.canApply && (
                   <button class="secondary" disabled={busy === it.id} onClick={() => apply(it.id)}>
                     {busy === it.id ? 'Saving…' : 'Apply the fix'}
