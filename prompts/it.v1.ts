@@ -97,4 +97,4 @@ export const IT_GLOSS_V1 = `You are an Italian to English dictionary for a learn
 
 Return:
 - lemma: the dictionary form (infinitive for verbs, masculine singular for adjectives, singular for nouns; for an elided article or preposition such as "dell'" give its full form, "dello"/"della"). Lower case unless it is a proper noun.
-- gloss: a concise English gloss of the lemma, at most 12 words, senses separated by semicolons, the sense used in the sentence first. For an inflected form, start with the form's grammar in brackets, e.g. "(1st person plural, present) to speak; to talk". For a name, say so.`;
+- gloss: a concise English gloss of the lemma, at most 12 words, senses separated by semicolons, the sense used in the sentence first. For an inflected form, start with the form's grammar in brackets, e.g. "(1st person plural, present) to speak; to talk". No "the" before a noun ("house", not "the house") unless English needs it ("the same"). For a name, say so.`;

@@ -39,3 +39,13 @@ describe('Spanish and French', () => {
     }
   });
 });
+
+describe('every built-in language', () => {
+  it('has conversation topics to start from', async () => {
+    const { TOPIC_SEEDS } = await import('../src/core/languages/seeds');
+    for (const id of ['zh', 'it', 'es', 'fr']) {
+      expect(TOPIC_SEEDS[id]?.length ?? 0, id).toBeGreaterThanOrEqual(30);
+      expect(new Set(TOPIC_SEEDS[id]!.map((t) => t.name)).size).toBe(TOPIC_SEEDS[id]!.length);
+    }
+  });
+});

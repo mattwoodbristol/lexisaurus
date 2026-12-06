@@ -60,10 +60,17 @@ async function setting<T>(db: D1Database, key: string, fallback: T): Promise<T> 
 type SentenceItem = { word: string; form?: string; zh: string; en: string };
 
 /**
+ * Most known words a sentence writer is given. Every known word up to this; past it, a different
+ * random selection each time, so over time every known word turns up in sentences and stories (a
+ * fixed list of the 400 easiest left a higher-level learner's other words out for good).
+ */
+const KNOWN_LIST_MAX = 1500;
+
+/**
  * Words the learner knows: all an example sentence may use besides its target. Words being learned
  * count only once they are going well (their card past step 0, see stepOf): a word just met, or
  * being missed, would make a sentence about another word hard. They come first, so a long known
- * list never crowds them out, then known words, simplest first.
+ * list never crowds them out, then known words (KNOWN_LIST_MAX of them, at random past that).
  */
 async function knownWords(db: D1Database, lang: string): Promise<string[]> {
   const stability = `json_extract(s.fsrs_state_json, '$.stability')`;
@@ -72,9 +79,9 @@ async function knownWords(db: D1Database, lang: string): Promise<string[]> {
       `SELECT lemma FROM (SELECT w.lemma FROM words w JOIN srs_cards s ON s.item_type = 'word' AND s.item_id = w.id
                           WHERE w.lang = ?1 AND w.status = 'learning' AND ${stability} >= ?2 ORDER BY ${stability} DESC LIMIT 200)
        UNION ALL
-       SELECT lemma FROM (SELECT lemma FROM words WHERE lang = ?1 AND status = 'known' ORDER BY COALESCE(level, json_extract(meta_json, '$.hsk'), 99), id LIMIT 400)`,
+       SELECT lemma FROM (SELECT lemma FROM words WHERE lang = ?1 AND status = 'known' ORDER BY random() LIMIT ?3)`,
     )
-    .bind(lang, STEP_STABILITY_DAYS[0])
+    .bind(lang, STEP_STABILITY_DAYS[0], KNOWN_LIST_MAX)
     .all<{ lemma: string }>();
   return results.map((r) => r.lemma);
 }
@@ -94,8 +101,12 @@ async function wellKnownWords(db: D1Database, lang: string): Promise<string[]> {
 /** Most words offered to a story from the pool. */
 const SOON_MAX = 80;
 
-/** Most of those a whole story may use: each is a word the learner has not met, on top of the targets. */
-const SOON_PER_STORY = 2;
+/**
+ * Most of those a whole story may use (each a word the learner has not met, on top of the targets):
+ * one per three target words, at least two. Seeing them in a story is their first sighting
+ * (recordStorySightings), so they are introduced sooner.
+ */
+export const soonPerStory = (targets: number) => Math.max(2, Math.ceil(targets / 3));
 
 /**
  * New words at the learner's level that reviews will introduce soon (within reach, nearest the
@@ -144,9 +155,9 @@ async function easyBand(db: D1Database, lang: string): Promise<number> {
  * not all the learner knows, so sentences are not held to it: the simplest everyday words are
  * allowed too (easyBand). Holding a story to a dozen words makes it strange.
  */
-async function vocabulary(db: D1Database, lang: string, known: string[], soon: string[] = []): Promise<string> {
+async function vocabulary(db: D1Database, lang: string, known: string[], soon: string[] = [], soonMax = 2): Promise<string> {
   const also = soon.length
-    ? `\n\nWords at the learner's level they will learn soon: the whole story may use at most ${SOON_PER_STORY} of these (one per sentence), only where it cannot do without:\n${soon.join(', ')}`
+    ? `\n\nWords at the learner's level they will learn soon: the whole story may use up to ${soonMax} of these (at most one per sentence), where they fit naturally:\n${soon.join(', ')}`
     : '';
   if (known.length >= KNOWN_ENOUGH) return `Words the learner knows (use only these besides the target words):\n${known.join(', ')}${also}`;
   const common = `the simplest, most common everyday words (level ${bandLabel(lang, await easyBand(db, lang))} or below)`;
@@ -183,7 +194,8 @@ async function extraNewWords(db: D1Database, lang: string, items: SentenceItem[]
   // A name may be split into characters that read as words: none of them counts.
   const inName = (w: string) => [...(story?.names ?? []), ...(story?.targets ?? [])].some((n) => n.includes(w));
   const out = new Map<SentenceItem, string[]>();
-  // The first SOON_PER_STORY borrowed words, in story order, are allowed; the rest are problems.
+  // The first soonPerStory borrowed words, in story order, are allowed; the rest are problems.
+  const soonMax = soonPerStory(story?.targets.length ?? 0);
   const used = new Set<string>();
   for (const it of items) {
     const extra = [
@@ -197,7 +209,7 @@ async function extraNewWords(db: D1Database, lang: string, items: SentenceItem[]
     // One word the story was allowed to borrow is fine (while the story is under its cap); any
     // more, or any other, is a problem.
     const borrowed = extra.filter((w) => allowed.has(w));
-    const ok = borrowed.find((w) => used.has(w)) ?? (used.size < SOON_PER_STORY ? borrowed[0] : undefined);
+    const ok = borrowed.find((w) => used.has(w)) ?? (used.size < soonMax ? borrowed[0] : undefined);
     if (ok) used.add(ok);
     const problems = [...extra.filter((w) => !allowed.has(w)), ...borrowed.filter((w) => w !== ok)];
     if (problems.length) out.set(it, problems);
@@ -211,7 +223,7 @@ async function proofreadSentences(env: Env, lang: string, items: SentenceItem[],
   const latin = language.script === 'latin';
   const content = [
     `Items:\n${JSON.stringify({ items })}`,
-    await vocabulary(env.DB, lang, known, story?.soon),
+    await vocabulary(env.DB, lang, known, story?.soon, soonPerStory(story?.targets.length ?? 0)),
     story?.names.length ? `The characters' names (not new words): ${story.names.join(', ')}` : '',
     problems?.size ? `Problems found (words the learner does not know):\n${[...problems].map(([it, w]) => `${it.word}: ${w.join(', ')}`).join('\n')}` : '',
   ]
@@ -293,8 +305,14 @@ function sentenceNotice(e: unknown): string {
   return 'Could not generate new practice sentences just now; using flashcards for those words.';
 }
 
-/** Generate and cache one sentence for each word lacking one. Degrades silently on budget/key errors. */
-async function ensureWordSentences(env: Env, lang: string, words: { id: number; lemma: string }[]): Promise<string | null> {
+/** A word's latest sentences sent with a request for another, so the new one differs from them. */
+const PRIOR_SENTENCES_SHOWN = 20;
+
+/**
+ * Generate and cache a sentence for each word lacking one it has not shown (`had`: the sentences it
+ * has, so the new one is different). Degrades silently on budget/key errors.
+ */
+async function ensureWordSentences(env: Env, lang: string, words: { id: number; lemma: string; had?: string[] }[]): Promise<string | null> {
   if (words.length === 0) return null;
   try {
     const latin = getLanguage(lang)?.script === 'latin';
@@ -305,7 +323,11 @@ async function ensureWordSentences(env: Env, lang: string, words: { id: number; 
       messages: [
         {
           role: 'user' as const,
-          content: `Target words:\n${words.map((w) => w.lemma).join('\n')}\n\n${await vocabulary(env.DB, lang, known)}`,
+          content: `Target words:\n${words.map((w) => w.lemma + (w.had ?? []).slice(0, PRIOR_SENTENCES_SHOWN).map((h) => `\n    already written: ${h}`).join('')).join('\n')}\n\n${
+            words.some((w) => w.had?.length)
+              ? 'A word may list sentences "already written" for it: its new sentence must be clearly different from all of them (another situation, other words, not one word changed).\n\n'
+              : ''
+          }${await vocabulary(env.DB, lang, known)}`,
         },
       ],
       maxTokens: 2000,
@@ -458,11 +480,11 @@ async function writeStory(env: Env, lang: string, words: { id: number; lemma: st
     const soon = await soonWords(env.DB, lang, lemmas);
     const call = {
       role: 'stories' as const,
-      system: [storyPrompt(language.name, latin)],
+      system: [storyPrompt(language.name, latin, soonPerStory(lemmas.length))],
       messages: [
         {
           role: 'user' as const,
-          content: `Target words:\n${lemmas.join('\n')}\n\n${await vocabulary(env.DB, lang, known, soon)}`,
+          content: `Target words:\n${lemmas.join('\n')}\n\n${await vocabulary(env.DB, lang, known, soon, soonPerStory(lemmas.length))}`,
         },
       ],
       maxTokens: 5000,
@@ -529,6 +551,24 @@ function suits(story: ReviewStory | null, told: DueRow[]): story is ReviewStory 
 }
 
 /**
+ * Pool words (status new) a story shows are marked as seen in one (meta story_seen), as words met
+ * in a chat are recorded as exposures: reviews introduce them sooner (see topUpFromPool, pickSet).
+ * Words are matched as written (an inflected Latin-script form is not matched to its word).
+ */
+async function recordStorySightings(db: D1Database, lang: string, lines: string[], at: string): Promise<void> {
+  const ann = await annotateStrings(db, lang, lines);
+  const ids = [...new Set(Object.values(ann).flatMap((ts) => ts.flatMap((t) => (t.status === 'new' && t.wordId ? [t.wordId] : []))))];
+  if (!ids.length) return;
+  await db
+    .prepare(
+      `UPDATE words SET meta_json = json_set(COALESCE(meta_json, '{}'), '$.story_seen', ?3)
+       WHERE lang = ?1 AND status = 'new' AND id IN (SELECT value FROM json_each(?2)) AND json_extract(meta_json, '$.story_seen') IS NULL`,
+    )
+    .bind(lang, JSON.stringify(ids), at)
+    .run();
+}
+
+/**
  * The story a review shows for a set: the kept one when it suits (carried on after a reload or a
  * fix, or written ahead), else the one written ahead for the set after it; it marks the story shown.
  * It neither waits for a story being written nor writes one: a story can take minutes, and the
@@ -537,13 +577,16 @@ function suits(story: ReviewStory | null, told: DueRow[]): story is ReviewStory 
  */
 async function storyFor(env: Env, lang: string, told: DueRow[]): Promise<ReviewStory | null> {
   if (told.length === 0) return null;
-  const kept = await keptStory(env.DB, lang);
+  const shown = await keptStory(env.DB, lang);
+  // A story shown on an earlier day is not told again (see storyInProgress).
+  const kept = shown?.served && shown.servedAt && shown.servedAt < (await dayStartIso(env.DB)) ? null : shown;
   const next = suits(kept, told) ? null : await keptStory(env.DB, lang, 'next');
   const story = suits(kept, told) ? kept : suits(next, told) ? next : null;
   if (story) {
     story.served = true;
     story.servedAt = new Date().toISOString();
     await keepStory(env.DB, lang, story);
+    await recordStorySightings(env.DB, lang, story.lines.map((l) => l.zh), story.servedAt);
     if (story === next) await env.DB.prepare('DELETE FROM settings WHERE key = ?1').bind(storyKey(lang, 'next')).run();
     return story;
   }
@@ -551,13 +594,16 @@ async function storyFor(env: Env, lang: string, told: DueRow[]): Promise<ReviewS
 }
 
 /**
- * A story a review has shown and not finished: its word cards not answered since it was shown, in
+ * A story a review has shown today and not finished: its word cards not answered since it was shown, in
  * story order. A reload (or a return to the review) carries on with these alone, so the story is not
  * mixed with other words' sentences, nor told again from parts already done.
  */
 async function storyInProgress(db: D1Database, lang: string): Promise<{ story: ReviewStory; left: DueRow[]; done: number[] } | null> {
   const story = await keptStory(db, lang);
   if (!story?.served || !story.servedAt) return null;
+  // Only today's: a story left half told on an earlier day is not picked up in the middle (its
+  // first parts long gone); its words come back in new sets, with a new story.
+  if (story.servedAt < (await dayStartIso(db))) return null;
   const ids = [...story.byWord.keys()];
   const { results } = await db
     .prepare(
@@ -587,6 +633,8 @@ async function batchSize(db: D1Database): Promise<number> {
 
 /** New example sentences written for a grammar point at a time. */
 const GRAMMAR_EXAMPLES = 3;
+/** A grammar point's latest examples sent with a request for more, so new ones differ from them. */
+const PRIOR_EXAMPLES_SHOWN = 40;
 
 /**
  * New example sentences for grammar points whose cached examples have all been shown, so a grammar
@@ -600,13 +648,24 @@ async function ensureGrammarExamples(env: Env, lang: string, points: { id: numbe
     const language = getLanguage(lang) ?? getLanguage('zh')!;
     const latin = language.script === 'latin';
     const known = await knownWords(env.DB, lang);
+    // The examples a point already has go with it: without them the same few sentences come back
+    // each time, are dropped as duplicates, and the point's examples never grow (2026-12-01).
+    const { results: had } = await env.DB.prepare(
+      `SELECT item_id, zh FROM exercises WHERE item_type = 'grammar_point' AND item_id IN (${points.map((p) => p.id).join(',')}) ORDER BY id DESC`,
+    ).all<{ item_id: number; zh: string }>();
+    const already = (id: number) =>
+      had
+        .filter((r) => r.item_id === id)
+        .slice(0, PRIOR_EXAMPLES_SHOWN)
+        .map((r) => `\n    already written: ${r.zh}`)
+        .join('');
     const call = {
       role: 'exercises' as const,
       system: [grammarExamplesPrompt(language.name, latin, GRAMMAR_EXAMPLES)],
       messages: [
         {
           role: 'user' as const,
-          content: `Grammar points:\n${points.map((p) => `- ${p.title}${p.summary ? `: ${p.summary}` : ''}`).join('\n')}\n\n${await vocabulary(env.DB, lang, known)}`,
+          content: `Grammar points:\n${points.map((p) => `- ${p.title}${p.summary ? `: ${p.summary}` : ''}${already(p.id)}`).join('\n')}\n\n${await vocabulary(env.DB, lang, known)}`,
         },
       ],
       maxTokens: 2500,
@@ -663,14 +722,15 @@ type Cached = Awaited<ReturnType<typeof cachedSentences>>;
 /**
  * What a set still needs written: `said`, its Say-it words (said from a short sentence of their
  * own, unless the story tells them); `unsaid`, those with no such sentence yet; `missing`, its
- * other words with no sentence at all that the story does not tell; `stale`, its grammar points
+ * other words that the story does not tell with no sentence not shown yet (with those they have,
+ * so a new one differs: a word used to keep its one sentence for good); `stale`, its grammar points
  * with no example left that has not been shown.
  */
 function sentencesWanted(due: DueRow[], story: ReviewStory | null, cached: Cached) {
   const said = new Set(saidIn(due).map((d) => d.item_id).filter((id) => !story?.byWord.has(id)));
   const missing = due
-    .filter((d) => d.item_type === 'word' && d.lemma && !said.has(d.item_id) && !cached.sentences.has(`word:${d.item_id}`) && !story?.byWord.has(d.item_id))
-    .map((d) => ({ id: d.item_id, lemma: d.lemma! }));
+    .filter((d) => d.item_type === 'word' && d.lemma && !said.has(d.item_id) && !cached.unused.has(`word:${d.item_id}`) && !story?.byWord.has(d.item_id))
+    .map((d) => ({ id: d.item_id, lemma: d.lemma!, had: (cached.sentences.get(`word:${d.item_id}`) ?? []).map((x) => x.zh) }));
   const unsaid = due.filter((d) => said.has(d.item_id) && !cached.speak.has(d.item_id)).map((d) => ({ id: d.item_id, lemma: d.lemma! }));
   const stale = due
     .filter((d) => d.item_type === 'grammar_point' && d.g_title && !cached.unused.has(`grammar_point:${d.item_id}`))
@@ -805,14 +865,15 @@ async function topUpFromPool(db: D1Database, lang: string, want: number, nowIso:
          AND json_extract(w.meta_json, '$.name') IS NULL
          AND (?4 IS NULL OR COALESCE(w.level, json_extract(w.meta_json, '$.hsk'), 0) <= ?4) AND ${WORD_LEVEL} <= ?5
        ORDER BY w.triaged_at IS NOT NULL DESC,
+                json_extract(w.meta_json, '$.story_seen') IS NOT NULL DESC,
                 (COALESCE(w.level, json_extract(w.meta_json, '$.hsk'), 99) >= ?3) DESC,
                 COALESCE(w.level, json_extract(w.meta_json, '$.hsk'), 99),
                 EXISTS (SELECT 1 FROM json_each(w.meta_json, '$.categories') c WHERE c.value IN ('Words', 'Duo Chars')) DESC, ${SHUFFLED}
        LIMIT ?2`,
     )
     // Only words within reach of the measured level (its band and the next): harder ones the level
-    // check or sorting found unknown wait. Sorted-but-unknown words first, then words at or above
-    // the measured level, easiest first.
+    // check or sorting found unknown wait. Sorted-but-unknown words first, then words seen in a
+    // review story, then words at or above the measured level, easiest first.
     .bind(lang, need, check?.vocab ?? 0, maxBand, reach)
     .all<{ id: number }>();
   if (!results.length) return;
@@ -955,7 +1016,7 @@ async function pickSet(db: D1Database, lang: string, batch: number, skip: number
     ? await db.prepare(
         `SELECT ${CARD_COLS}
          WHERE s.lang = ?1 AND s.due_at <= ?2 ${skipSql} AND ${UNSEEN_WORD} AND ${inReach('?5')} AND s.id <> ?4
-         ORDER BY w.status = 'learning' DESC, EXISTS (SELECT 1 FROM exposures e WHERE e.word_id = w.id) DESC, w.source IN ('conversation', 'lesson') DESC,
+         ORDER BY w.status = 'learning' DESC, (EXISTS (SELECT 1 FROM exposures e WHERE e.word_id = w.id) OR json_extract(w.meta_json, '$.story_seen') IS NOT NULL) DESC, w.source IN ('conversation', 'lesson') DESC,
                   COALESCE(w.level, json_extract(w.meta_json, '$.hsk'), 99), ${SHUFFLED}
          LIMIT ?3`,
       )
@@ -973,7 +1034,22 @@ async function pickSet(db: D1Database, lang: string, batch: number, skip: number
     : { results: [] as DueRow[] };
   const themedOk = await withoutNames(db, themed);
   const others = seenOk.filter((d) => d.id !== include).length + freshOk.length;
-  const themeTake = themeSlots(room, others, themedOk.length);
+  // Cards left today, so theme words take their share of each set rather than the first sets'.
+  const waiting = themedOk.length
+    ? await db
+        .prepare(`SELECT COUNT(*) AS n FROM srs_cards s WHERE s.lang = ?1 AND s.due_at <= ?2 ${skipSql} AND s.pinned = ${THEME_PIN}`)
+        .bind(lang, now)
+        .first<{ n: number }>()
+    : null;
+  const dueSeen = themedOk.length
+    ? await db
+        .prepare(`SELECT COUNT(*) AS n FROM srs_cards s WHERE s.lang = ?1 AND s.due_at <= ?2 ${skipSql} AND NOT (${UNSEEN_WORD}) AND s.pinned <> ${THEME_PIN}`)
+        .bind(lang, now)
+        .first<{ n: number }>()
+    : null;
+  const themeWaiting = waiting?.n ?? 0;
+  const ahead = Math.min(Math.max(0, limit - done), (dueSeen?.n ?? 0) + newQuota + themeWaiting);
+  const themeTake = themeSlots(room, others, themedOk.length, Math.max(ahead, themeWaiting));
   const newKept = freshOk.slice(0, Math.max(0, room - themeTake));
   const kept = seenOk.slice(0, Math.max(take - newKept.length - themeTake, include ? 1 : 0));
   const mixed = (cards: DueRow[]) => interleave(interleave(cards, newKept), themedOk.slice(0, themeTake));
@@ -1144,7 +1220,10 @@ reviewRoutes.get('/next', async (c) => {
     // A grammar card is one example of its point (the lesson's own check runs from the lesson).
     const told = isWord ? story?.byWord.get(d.item_id) : undefined;
     const kind = kindFor(card, !!s, isWord, d.id + nth, canMatch && glossed(d));
-    const made: Exercise = asChoice(makeExercise(told ? storyKind(kind, card, d.id) : kind, s), d, randomSeed());
+    // A Say-it card is said from its short sentence: without one (not written in time, or turned
+    // down by the check) it is not said from a longer sentence of the word's, but tested in it.
+    const unsayable = kind === 'en_to_zh' && isWord && !speak.has(d.item_id);
+    const made: Exercise = asChoice(makeExercise(told || unsayable ? storyKind(kind, card, d.id) : kind, s), d, randomSeed());
     const prev = told ? linesBefore(lines, told.line, told.sentence.target ?? d.lemma ?? undefined).map((l) => ({ ...(l.id !== undefined ? { id: l.id } : {}), zh: l.zh, en: l.en })) : [];
     const after = told ? linesAfter(lines, told.line).map((l) => ({ zh: l.zh, en: l.en })) : [];
     const exercise: Exercise =

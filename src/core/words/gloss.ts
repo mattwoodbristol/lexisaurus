@@ -136,3 +136,80 @@ export function isNameGloss(gloss: string | null | undefined): boolean {
     .filter(Boolean);
   return senses.length > 0 && senses.every((s) => NAME_SENSE.test(s));
 }
+
+/** An Italian lemma that starts with a definite article ("la casa", "l'albero", "gli amici"). */
+const IT_ARTICLE = /^(?:il|lo|la|i|gli|le)\s|^l['’]/i;
+/** Senses where English needs "the": superlatives and fixed pairs ("the same", "the other"). */
+const THE_NEEDED = /^the\s+(?:same|other|others|most|more|less|least|best|worst|former|latter|one|ones)(?=\s|$)/i;
+const words = (s: string) => s.trim().split(/\s+/).length;
+/** Words in a sense, not counting notes in brackets: "the second (gear in a car)" is two. */
+const senseWords = (s: string) => words(s.replace(/\([^)]*\)?|\[[^\]]*\]?/g, ' ') || 'x');
+const LEADING_THE = /^(?:the|\(the\))\s+/i;
+
+/**
+ * Italian nouns carry their article in the lemma ("la casa"), so the English needs no "the":
+ * "the house; the home" → "house; home", "the fact, event" → "fact, event", "(the) nature" →
+ * "nature". Senses are split on "; " and ", ". Only short senses (up to five words, not counting
+ * bracketed notes) of short article-led lemmas lose it, so idioms glossed as sentences ("the early
+ * bird catches the worm") keep theirs, as do "the" inside a sense ("to do the shopping") and
+ * THE_NEEDED. Migration 0038 applied the "; "-only version; 0039 catches the rest.
+ */
+export function dropTheFromGloss(lemma: string, gloss: string): string {
+  if (!IT_ARTICLE.test(lemma.trim()) || words(lemma) > 4) return gloss;
+  return gloss
+    .split(/([;,]\s+)/)
+    .map((p, i) => {
+      if (i % 2 === 1 || !LEADING_THE.test(p)) return p;
+      const bare = p.replace(LEADING_THE, '');
+      return senseWords(p) <= 5 && !THE_NEEDED.test('the ' + bare) ? bare : p;
+    })
+    .join('');
+}
+
+/** Pictographs and math signs the frequency deck hangs on senses ("house ⌂", "church ⛪", "man ♂"). */
+const DECOR = /[←-⇿∀-⏿①-➿⤀-⥿⬀-⯿⃓⁍⁞¢©®₤₺\u{1F300}-\u{1FAFF}]/gu;
+/** A list of Italian words: "la sosta, la pausa", "avanzato, davanti" (bare words end in a vowel). */
+const ITALIAN_ITEM = /^(?:(?:il|lo|la|i|gli|le|un|una|uno)\s+|l['’])[a-zàèéìíòóùú']+$|^[a-zàèéìíòóùú]+[aeiouàèéìòù]$/;
+
+function tidyBracket(lemma: string, inner: string): string {
+  let c = inner.trim();
+  if (/^(?:not|ot|nor|no|cf\.|antonym:)\s/i.test(c) || c === '' || /^\.+$/.test(c)) return '';
+  c = c.replace(/,?\s*\bnot\b.*$/i, '').trim();
+  if (c === '') return '';
+  if (c.split(/,\s*/).every((x) => ITALIAN_ITEM.test(x.trim()))) return '';
+  const marks = c.replace(/[!\s]/g, '').replace('m.(f.)', 'm./f.').replace(':/', './');
+  if (/^(?:noun|pl\.|m\.|f\.|m\.\/f\.)$/.test(marks)) {
+    if (marks === 'noun' || (IT_ARTICLE.test(lemma.trim()) && marks !== 'm./f.')) return '';
+    return marks;
+  }
+  // "noun m.!: the Communist" → "noun m.: Communist"
+  return c
+    .replace(/\b(m|f)[.:]\s*!?\s*\/\s*f\.\s*!?/g, 'm./f.')
+    .replace(/\b(m\.|f\.|noun)\s*!/g, '$1')
+    .replace(/:\s+the\s+/i, ': ')
+    .replace(/\s{2,}/g, ' ');
+}
+
+/**
+ * Clears the frequency deck's flashcard clutter out of an Italian gloss: bracketed lists of Italian
+ * synonyms and "not …" hints ("[la sosta, la pausa]", "[not la medaglia]"), gender marks the article
+ * already shows ("il problema [m.!]"), and decorative symbols ("house ⌂"). English notes stay
+ * ("[noun m.: saint]", "[6th month]", "[UK]"). Applied to the live list by migration 0040; the Italian importer runs it too.
+ */
+export function tidyItalianGloss(lemma: string, gloss: string): string {
+  let g = gloss.replace(/\s*\[([^\]]*)(?:\]|$)/g, (_m, inner: string, at: number, all: string) => {
+    const t = tidyBracket(lemma, inner);
+    if (t) return ` [${t}]`;
+    // A dropped note between two senses still separates them.
+    return /\S/.test(all.slice(at + _m.length)) ? '; ' : '';
+  });
+  g = g.replace(DECOR, ' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').replace(/\s{2,}/g, ' ');
+  return g
+    .split(/,\s+|,(?=,|$)/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join(', ')
+    .replace(/\s+([,;])/g, '$1')
+    .replace(/[,;\s]+$/, '')
+    .trim();
+}

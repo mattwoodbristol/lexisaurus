@@ -58,6 +58,24 @@ A short welcome asks which languages you want and a little about you, then a lev
 where lessons and conversations start. To get daily reminders, open **Settings** and tap
 **Turn on notifications**.
 
+## Learning another language
+
+Mandarin Chinese, Italian, Spanish and French are built in. To add one, or to stop one:
+
+1. Open **Settings → Languages** and tick it. Your other languages and their progress are kept.
+2. Back on the home screen, pick it in the switch at the top (中文, IT, ES, FR). Everything on
+   the screen (reviews, lessons, chats, reminders) is now for that language.
+3. Take its **level check** from the card on the home screen, so lessons and chats start at
+   your level and its word list is sorted.
+4. Open **Lessons**. Mandarin, Spanish and French have a built-in plan; for Italian, tap
+   **Plan lessons** and tell Claude what you want to learn.
+
+Each language keeps its own reminder times and settings: under **Settings → Languages**, choose
+it in **Settings for**. Untick a language to stop its reminders; nothing is deleted.
+
+A language that is not built in needs changes to the app's code (its settings and the
+instructions Claude follows for it): see *Adding a language* in the README, or ask for it upstream.
+
 ## Your course
 
 Lessons are planned and written by Claude as you go. To steer them, open **Settings → Course**:

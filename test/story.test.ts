@@ -3,6 +3,7 @@ import { linesAfter, linesBefore, partAt, storyOrder, tellable } from '../src/co
 import { makeExercise, storyKind, withFixedSentence } from '../src/core/review/exercise';
 import { reachBand, starterBands } from '../src/core/assessment/levels';
 import { storyPrompt, proofreadSentencesPrompt } from '../prompts';
+import { soonPerStory } from '../src/worker/review';
 
 type Card = { id: number; grammar?: boolean; part?: number };
 const ids = (cs: Card[]) => cs.map((c) => c.id);
@@ -22,6 +23,7 @@ describe('story prompts', () => {
   it('asks Latin-script languages for the form used', () => {
     expect(storyPrompt('Italian', true)).toContain('"form"');
     expect(storyPrompt('Mandarin Chinese', false)).not.toContain('"form"');
+    expect(storyPrompt('Italian', true, 5)).toContain('up to 5 of them');
   });
   it('tells the proofreader to keep a story in order, and says nothing of it otherwise', () => {
     expect(proofreadSentencesPrompt('Italian', true, 'At the market')).toContain('in this order (At the market)');
@@ -121,5 +123,13 @@ describe('story parts', () => {
     const told = tellable(lines, new Set([1, 2, 3]));
     expect(linesBefore(told, 3).map((l) => l.zh)).toEqual(['C']);
     expect(linesAfter(told, 3).map((l) => l.zh)).toEqual(['E']);
+  });
+});
+
+describe('words to learn soon in a story', () => {
+  it('about one per three target words, at least two', () => {
+    expect(soonPerStory(3)).toBe(2);
+    expect(soonPerStory(15)).toBe(5);
+    expect(soonPerStory(30)).toBe(10);
   });
 });

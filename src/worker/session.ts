@@ -40,6 +40,15 @@ export async function recordStudyDay(db: D1Database, lang: string): Promise<void
   await db.prepare('INSERT OR IGNORE INTO study_days(day, lang) VALUES (?1, ?2)').bind(today, lang).run();
 }
 
+const PRACTICE = /^\/api\/(review|chat|lessons|listening|themes|assessment|words\/learn)(\/|$)/;
+const NOT_PRACTICE = /\/(prepare|generate|ideas|query|texts|undone|skip-lessons|daily|days\/\d+)$/;
+/**
+ * Whether a request saves practice, which keeps the trackway going (marked as it is saved): an
+ * answer, a chat message, a lesson step, a listening, a theme or a word sorted. Writing material
+ * ahead (a review's next set, a lesson or theme being generated) and lookups are not practice.
+ */
+export const isPractice = (method: string, path: string) => (method === 'POST' || method === 'PUT') && PRACTICE.test(path) && !NOT_PRACTICE.test(path);
+
 async function updateTrackway(db: D1Database, lang: string, practised: boolean): Promise<Trackway> {
   const today = (await localToday(db)).date;
   if (practised) await recordStudyDay(db, lang);
@@ -145,8 +154,8 @@ export async function computeSession(db: D1Database, lang: string): Promise<Dail
     trackway: { streak: 0, best: 0, todayDone: false, recent: [] },
   };
   s.done = sessionDone(toState(s));
-  // One thing done today keeps the trackway going.
-  const practised = s.reviews.doneToday > 0 || !!s.grammar?.done || !!s.lesson?.done || s.listening.done || s.conversation.done;
+  // Anything done today keeps the trackway going (practice is also marked as it is saved).
+  const practised = s.reviews.doneToday > 0 || grammarDoneToday > 0 || !!s.lesson?.done || s.listening.done || userTurnsToday > 0;
   s.trackway = await updateTrackway(db, lang, practised);
   return s;
 }

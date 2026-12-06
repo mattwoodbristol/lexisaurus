@@ -516,7 +516,7 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
           </div>
           {ex.story && (
             <div class="muted small story-line">
-              {ex.story.title} · {ex.story.part} of {ex.story.of}
+              {ex.story.title} · {ex.story.part} of {ex.story.of}{' '}
               {(ex.story.prev || ex.story.after) && enToggle}
               {/* The story so far: the lines since the last card, so the cards read as one story. */}
               {ex.story.prev && (

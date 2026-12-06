@@ -26,10 +26,13 @@ export const THEME_PIN = 2;
 export const THEME_SHARE = 1 / 3;
 
 /**
- * How many theme cards a set of `take` cards gets: up to its share, or more when the other cards
- * due (`others`) do not fill the set; never more than are waiting (`waiting`).
+ * How many theme cards a set of `take` cards gets: their share of the cards left today (`ahead`,
+ * theme cards included), so a day's theme words spread over the day's sets instead of filling the
+ * first ones, at most THEME_SHARE of the set; more when the other cards due (`others`) do not fill
+ * it; never more than are waiting (`waiting`). Without `ahead`, the full THEME_SHARE.
  */
-export function themeSlots(take: number, others: number, waiting: number): number {
+export function themeSlots(take: number, others: number, waiting: number, ahead?: number): number {
   if (take <= 0 || waiting <= 0) return 0;
-  return Math.min(waiting, take, Math.max(Math.ceil(take * THEME_SHARE), take - others));
+  const share = ahead && ahead > waiting ? Math.min(THEME_SHARE, waiting / ahead) : THEME_SHARE;
+  return Math.min(waiting, take, Math.max(Math.ceil(take * share), take - others));
 }

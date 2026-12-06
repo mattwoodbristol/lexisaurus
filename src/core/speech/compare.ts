@@ -207,8 +207,8 @@ export function saidWord(script: Script, heard: string, word: string): boolean {
 /**
  * A hint after a missed try at saying a sentence from its English: which of the target's parts
  * (the indexes of `SpokenResult.parts`) to show, the rest blanked. Parts said right in any try so
- * far show, and each miss uncovers about a third of the others still hidden (at least one), in
- * order. The tested word (`keep`) is never uncovered: it is the answer the card asks for, so it
+ * far show, and each miss uncovers about a third of the others still hidden (at least one; never
+ * the last while the tested word shows), in order. The tested word (`keep`) is never uncovered: it is the answer the card asks for, so it
  * shows only once said right.
  */
 export function hintShown(script: Script, parts: SpokenPart[], shown: ReadonlySet<number>, keep?: string): Set<number> {
@@ -218,7 +218,10 @@ export function hintShown(script: Script, parts: SpokenPart[], shown: ReadonlySe
   });
   const tested = testedParts(script, parts, keep);
   const hidden = parts.map((_, i) => i).filter((i) => !out.has(i) && !tested.has(i));
-  hidden.slice(0, Math.ceil(hidden.length / 3)).forEach((i) => out.add(i));
+  // With the tested word said (or not found as written), the last hidden part stays hidden:
+  // uncovering it would give the whole sentence away.
+  const most = [...tested].some((i) => !out.has(i)) ? hidden.length : hidden.length - 1;
+  hidden.slice(0, Math.min(Math.ceil(hidden.length / 3), most)).forEach((i) => out.add(i));
   return out;
 }
 

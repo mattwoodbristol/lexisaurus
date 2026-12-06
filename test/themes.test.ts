@@ -10,6 +10,7 @@ import {
   themeLemmas,
   themeProblems,
   themeQuiz,
+  isPhrase,
   type ThemeContent,
   type ThemeDiagram,
   type ThemeItem,
@@ -145,6 +146,28 @@ describe('theme quiz', () => {
       if (q.kind === 'picture') expect(q.prompt).toBe(entry.emoji);
       if (q.kind === 'diagram') expect(body().sections[q.section!]!.diagram!.markers.some((m) => m.item === q.item)).toBe(true);
     }
+  });
+  it('gives a sentence other sentences as wrong options, not single words', () => {
+    const kitchen: ThemeContent = {
+      ...body(),
+      sections: [
+        { heading: 'Kitchen', day: 1, items: [word('il forno', 'forno', 'oven'), word('il lavello', 'lavello', 'sink'), word('il rubinetto', 'rubinetto', 'tap'), word('i fornelli', 'fornello', 'hob')] },
+        { heading: 'Phrases', day: 1, items: [phrase('Accendi il forno, per favore.', 'Switch the oven on, please.')] },
+      ],
+      grammar: [{ title: 'Imperative', day: 1, explanation: '', examples: [{ text: 'Apri il frigo.', translation: 'Open the fridge.' }, { text: 'Lava i piatti, per favore.', translation: 'Wash the dishes, please.' }, { text: 'Chiudi la porta!', translation: 'Close the door!' }] }],
+    };
+    for (let seed = 1; seed < 20; seed++)
+      for (const q of themeQuiz(kitchen, {}, seededRng(seed)))
+        if (q.kind === 'say' && isPhrase(q.options[q.answer]!)) expect(q.options.every(isPhrase)).toBe(true);
+        else if (q.kind === 'say') expect(q.options.some(isPhrase)).toBe(false);
+  });
+  it('tells phrases from words', () => {
+    expect(isPhrase('il forno')).toBe(false);
+    expect(isPhrase("l'unghia")).toBe(false);
+    expect(isPhrase('Accendi il forno, per favore.')).toBe(true);
+    expect(isPhrase('mi sono slogato la caviglia')).toBe(true);
+    expect(isPhrase('苹果')).toBe(false);
+    expect(isPhrase('请把烤箱打开。')).toBe(true);
   });
   it('asks from pictures and diagrams across seeds', () => {
     const kinds = new Set<string>();

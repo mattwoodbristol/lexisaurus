@@ -8,6 +8,7 @@ For each grammar point (its title and a summary are given), write ${perPoint} di
 Rules:
 - The grammar point's own words (its particles, function words and pattern) are the only ones that may be new. Every other word must come from the list of words the learner knows (given with the points), or, where no list is given, the most common beginner words.
 - ${latin ? '4 to 10 words' : '6 to 14 Chinese characters'}. Everyday situations; vary the topics and the sentence shapes, so the ${perPoint} sentences show the point in different uses.
+- A point may list sentences "already written" for it. Each new sentence must be clearly different from all of them, with a different situation, different words and not just one word changed. Never repeat one.
 - The sentence must show the point clearly: a reader should see how it works from the sentence and its English.
 - The English must be a plain, literal translation.${latin ? '' : '\n- Hanzi only in the "zh" field. Never write pinyin or tone numbers.'}
 - Return ${perPoint} items per grammar point, each with "word" set to the grammar point's title, copied exactly.`;

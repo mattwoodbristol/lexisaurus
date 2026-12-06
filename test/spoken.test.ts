@@ -152,6 +152,14 @@ describe('hint after a missed Say-it try', () => {
     const shown = hintShown('han', r.parts, new Set(), '苹果');
     expect(r.parts.filter((_, i) => shown.has(i)).map((x) => x.text).join('')).toContain('苹果');
   });
+  it('keeps the last missed word hidden once the tested word was said', () => {
+    // 'dietro della casa' for 'dietro la casa': only 'la' was missed.
+    const target = 'Il cane scavava nel giardino dietro la casa.';
+    const r = compareSpoken('latin', target, ['il cane scavava nel giardino dietro della casa']);
+    let shown = hintShown('latin', r.parts, new Set(), 'scavare');
+    shown = hintShown('latin', r.parts, shown, 'scavare');
+    expect(r.parts.map((x, i) => (shown.has(i) ? x.text : blankPart('latin', x.text))).join('')).toBe('Il cane scavava nel giardino dietro __ casa.');
+  });
   it('shows what was said right', () => {
     const r = compareSpoken('latin', 'Il cane corre nel parco.', ['il cane va']);
     const shown = hintShown('latin', r.parts, new Set(), 'corre');

@@ -65,4 +65,12 @@ describe('theme words in a review set', () => {
     expect(themeSlots(30, 40, 0)).toBe(0);
     expect(themeSlots(0, 0, 10)).toBe(0);
   });
+  it('spread over the cards left today, not the first sets', () => {
+    // 10 theme words among 60 cards left: a set of 15 gets 3, not 5.
+    expect(themeSlots(15, 40, 10, 60)).toBe(3);
+    // Never more than a third, however many are waiting.
+    expect(themeSlots(15, 40, 30, 60)).toBe(5);
+    // The last set of the day takes what is left.
+    expect(themeSlots(15, 5, 10, 15)).toBe(10);
+  });
 });

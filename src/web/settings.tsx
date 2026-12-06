@@ -97,7 +97,10 @@ function LanguagesCard() {
   return (
     <div class="card settings">
       <strong>Languages</strong>
-      <p class="muted small">Switched-on languages appear on the home screen and get reminders.</p>
+      <p class="muted small">
+        Tick a language to start learning it. Switched-on languages get reminders and a switch at the top of the home screen; a new one starts with its own level check. Other
+        languages can be added to the app's code (see Adding a language in the README).
+      </p>
       {allLanguages().map((l) => (
         <label key={l.id} class="check">
           <input type="checkbox" checked={on.has(l.id)} onChange={() => toggle(l.id)} /> {l.nativeName} <span class="muted small">{l.name}</span>

@@ -6,7 +6,7 @@ import { chatRoutes } from './chat';
 import { topicRoutes } from './topics';
 import { lessonRoutes } from './lessons';
 import { prepareSet, reviewRoutes } from './review';
-import { sessionRoutes } from './session';
+import { isPractice, recordStudyDay, sessionRoutes } from './session';
 import { pushRoutes } from './push';
 import { lookupRoutes } from './lookup';
 import { assessmentRoutes, topUpStarterPool } from './assessment';
@@ -40,6 +40,18 @@ app.route('/api/auth', authRoutes);
 app.use('/api/*', async (c, next) => {
   if (c.req.path.startsWith('/api/auth/') || c.req.path === '/api/health') return next();
   return requireSession(c, next);
+});
+// Any practice keeps the streak (trackway) going (see isPractice).
+app.use('/api/*', async (c, next) => {
+  await next();
+  if (c.res.ok && isPractice(c.req.method, c.req.path)) {
+    const mark = recordStudyDay(c.env.DB, c.req.query('lang') ?? 'any').catch((e) => console.error('study day not recorded', e));
+    try {
+      c.executionCtx.waitUntil(mark);
+    } catch {
+      await mark; // no execution context (tests)
+    }
+  }
 });
 app.route('/api/settings', settingsRoutes);
 app.route('/api/chat', chatRoutes);

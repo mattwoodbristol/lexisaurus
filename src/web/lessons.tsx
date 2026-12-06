@@ -103,8 +103,8 @@ export function LessonsIndex({ onOpen, onBack, onCourse }: { onOpen: (id: number
       {!q && !nextGen && (
         <div class="card row">
           <div class="grow small">
-            <strong>No more lessons planned</strong>
-            <div class="muted">Tell Claude what you want to learn next and it plans the following lessons.</div>
+            <strong>{items.length ? 'No more lessons planned' : 'No lessons planned yet'}</strong>
+            <div class="muted">Tell Claude what you want to learn and it plans the lessons.</div>
           </div>
           <button onClick={onCourse}>Plan lessons</button>
         </div>

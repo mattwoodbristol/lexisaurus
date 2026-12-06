@@ -676,7 +676,7 @@ function QuizView({
           <div class="choice-prompt with-speak">
             {q.kind === 'meaning' ? (
               <>
-                <Zh text={q.prompt} ann={ann} mode={mode} /> <SpeakButton text={q.prompt} small />
+                <Zh text={q.prompt} ann={ann} mode={mode} force={picked !== null} tap={picked !== null} /> <SpeakButton text={q.prompt} small />
               </>
             ) : (
               q.prompt
@@ -687,7 +687,9 @@ function QuizView({
           const state = picked === null ? '' : i === q.answer ? 'right' : picked === i ? 'wrong' : '';
           return (
             <button key={i} class={`option ${state}`} disabled={picked !== null} onClick={() => choose(i)}>
-              {o}
+              {/* Pinyin per the mode while answering; on every option once the answer shows. Words
+                  can't be tapped for their meaning until then (that would give the answer away). */}
+              <Zh text={o} ann={ann} mode={mode} force={picked !== null} tap={false} />
             </button>
           );
         })}

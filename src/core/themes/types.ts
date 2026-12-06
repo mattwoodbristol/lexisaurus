@@ -244,8 +244,12 @@ export function themeQuiz(c: ThemeContent, opts: { day?: number; n?: number; rev
     const side = (x: ThemeEntry) => (kind === 'meaning' ? x.translation : x.text);
     const right = side(e);
     const others = (pool: ThemeEntry[]) => shuffle(pool.filter((o) => side(o) !== right && (kind === 'say' || kind === 'meaning' || o.section !== undefined)), rng);
+    // Wrong options look like the answer: a phrase among single words gives itself away.
+    const shaped = (pool: ThemeEntry[]) => pool.filter((o) => isPhrase(side(o)) === isPhrase(right));
+    const sameGroup = all.filter((o) => o.group === e.group);
+    const otherGroups = all.filter((o) => o.group !== e.group);
     const wrong: string[] = [];
-    for (const o of [...others(all.filter((o) => o.group === e.group)), ...others(all.filter((o) => o.group !== e.group))]) {
+    for (const o of [...others(shaped(sameGroup)), ...others(shaped(otherGroups)), ...others(sameGroup), ...others(otherGroups)]) {
       if (wrong.length === 3) break;
       if (!wrong.includes(side(o))) wrong.push(side(o));
     }
@@ -253,6 +257,18 @@ export function themeQuiz(c: ThemeContent, opts: { day?: number; n?: number; rev
     const prompt = kind === 'say' ? e.translation : kind === 'meaning' ? e.text : kind === 'picture' ? e.emoji : '';
     return { kind, prompt, options, answer: options.indexOf(right), text: e.text, ...(kind === 'diagram' ? { section: e.section, item: e.item } : {}) };
   });
+}
+
+/**
+ * A phrase or sentence rather than a word (with its article): sentence punctuation, a comma, more
+ * than three words, or (scripts without spaces) more than four characters.
+ */
+export function isPhrase(text: string): boolean {
+  const t = text.trim();
+  if (/[.!?,;:。！？，；：]/u.test(t)) return true;
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length > 3) return true;
+  return words.length === 1 && /\p{Script=Han}/u.test(t) && Array.from(t).length > 4;
 }
 
 /** The day to work on: the first not done, or the last once all are done. */

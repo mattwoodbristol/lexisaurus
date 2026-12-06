@@ -6,7 +6,9 @@ import { ES_TOPICS } from './es.topics';
 import { ES_CURRICULUM } from './es.curriculum';
 import { FR_TOPICS } from './fr.topics';
 import { FR_CURRICULUM } from './fr.curriculum';
+import { IT_TOPICS } from './it.topics';
 
-export const TOPIC_SEEDS: Record<string, TopicSeed[]> = { zh: ZH_TOPICS, es: ES_TOPICS, fr: FR_TOPICS };
+export const TOPIC_SEEDS: Record<string, TopicSeed[]> = { zh: ZH_TOPICS, es: ES_TOPICS, fr: FR_TOPICS, it: IT_TOPICS };
 
+// Italian has no built-in plan: its lessons are planned with Claude (Settings → Course).
 export const CURRICULA: Record<string, CurriculumItem[]> = { zh: ZH_CURRICULUM, es: ES_CURRICULUM, fr: FR_CURRICULUM };
