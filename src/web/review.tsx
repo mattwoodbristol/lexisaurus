@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { SpeakButton, playLines, setAutoplay, speak, stopSpeaking, useAutoplay, useCanSpeak } from './speech';
 import { SayIt } from './mic';
 import { goodEnough, heardWord, saidWord, spokenRating } from '../core/speech/compare';
-import { autoplayText } from '../core/review/autoplay';
+import { autoplayLines } from '../core/review/autoplay';
 import { api, errorText, type ReviewItem } from './api';
 import type { StoryRecap } from '../core/review/story';
 import { Zh, PinyinToggle, usePinyinMode } from './ruby';
@@ -317,11 +317,12 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
   const canSpeak = useCanSpeak(config.ttsLang);
   useEffect(() => {
     if (!autoplay || !canSpeak || !ex || !item || interlude || recap) return;
-    const text = autoplayText(ex, item.word, revealed);
+    const lines = autoplayLines(ex, item.word, revealed);
     // Only what this played is stopped when the card moves on: a matching board (the card stays
     // while its words are matched, the count moving on each time) says each word itself.
-    if (!text) return;
-    speak(text, config.ttsLang);
+    if (!lines.length) return;
+    if (lines.length > 1) return playLines(lines.map((text) => ({ text })), config.ttsLang);
+    speak(lines[0]!, config.ttsLang);
     return () => stopSpeaking();
   }, [item?.cardId, count, revealed, autoplay, canSpeak, !!interlude, !!recap]);
   // A story step is read aloud as it appears (the same auto-play), line after line.
@@ -367,12 +368,18 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
     );
   }, [item?.cardId, matching]);
   const boardDone = matching && !!m.board && m.board.words.length === 0 && onBoard.current.size > 0;
-  useEffect(() => {
-    if (!boardDone) return;
+  /** The board is done: on to the set's other cards, or the next set. */
+  const leaveBoard = () => {
     const rest = queue.filter((q) => !onBoard.current.has(q.cardId));
     onBoard.current = new Set();
     if (rest.length && left() !== 0) setQueue(rest);
     else void endSet();
+  };
+  // The last word missed ("?" or two wrong tries): its meaning stays on screen until Next, as it
+  // does while other words are left; a board finished with a match moves on by itself.
+  const holdBoard = boardDone && matched?.rating === 1;
+  useEffect(() => {
+    if (boardDone && !holdBoard) leaveBoard();
   }, [boardDone]);
 
   // Before the answer shows, every word can be tapped except the one being tested.
@@ -551,6 +558,11 @@ export function Review({ onBack, grammar }: { onBack: () => void; grammar?: numb
               </span>{' '}
               <SpeakButton text={matched.item.word.lemma} small />
             </div>
+          )}
+          {holdBoard && (
+            <button class="next" onClick={leaveBoard} autoFocus>
+              Next
+            </button>
           )}
 
           {ex.kind === 'cloze' && (
